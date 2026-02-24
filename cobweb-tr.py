@@ -9,8 +9,9 @@ from multiprocessing import Pool
 import pandas as pd
 from utility import process_text, load_texts, story2instances, question2instance, lemmatized_options
 
-from cobweb.cobweb import CobwebTree
-from cobweb.visualize import visualize
+from cobweb.cobweb_discrete import CobwebDiscreteTree
+# from cobweb.visualize import visualize
+from vocab_tokenizer import VocabTokenizer
 
 if __name__ == "__main__":
 
@@ -23,7 +24,7 @@ if __name__ == "__main__":
 	seed = 123  # random seed for shuffling instances
 	keep_stop_word = True
 	stop_word_as_anchor = False
-	dummy = True
+	dummy = False
 	if dummy:
 		json_name = "holmes_stories_dummy.json"
 	preview = False  # to preview the generated tokens and preprocessed instances
@@ -99,6 +100,13 @@ if __name__ == "__main__":
 
 	print("\nThe number of instances: {}".format(len(instances)))  # 16645730 (when least_frequency=3 and window=10)
 
+	# Build the vocabulary tokenizer from all instances before any splitting.
+	# This guarantees every word/attribute seen during training is in the vocab.
+	print("\nBuilding vocabulary tokenizer...")
+	tokenizer = VocabTokenizer()
+	tokenizer.fit(instances)
+	print(f"Vocabulary size: {tokenizer.vocab_size} words, {tokenizer.attr_count} attributes.")
+
 
 	"""
 	Generate training and test sets (within the Holmes data - not the external test set!)
@@ -141,7 +149,7 @@ if __name__ == "__main__":
 
 	""" Model initialization """
 	print(f"\nModel initialization: Load model - {load_model}.")
-	tree = CobwebTree(0.000001, False, 0, True, False)
+	tree = CobwebDiscreteTree(0.000001, False)
 	if load_model:
 		with open(load_model_file, 'r') as file:
 			model_data = file.read()
@@ -154,13 +162,14 @@ if __name__ == "__main__":
 		print(f"\nNow train split {i + 1} / {len(instances_splits)}.")
 		print(f"The number of instances: {len(instances_splits[i])}")
 		for instance in tqdm(instances_splits[i]):
-			tree.ifit(instance)
-		# After training, store the model (json file):
-		json_output = tree.dump_json()
-		file_name = f"./models-saved/cobweb/cobweb-seed{seed}-window{window}-leastfreq{least_frequency}-instances{len(instances_splits[i])}-split{i}.json"
+			tree.ifit(tokenizer.encode_instance(instance))
+		# After training, store the model and tokenizer:
+		file_name = f"models-saved/cobweb/cobweb-seed{seed}-window{window}-leastfreq{least_frequency}-instances{len(instances_splits[i])}-split{i}.json"
+		tokenizer_file = f"./models-saved/cobweb/cobweb-seed{seed}-window{window}-leastfreq{least_frequency}-instances{len(instances_splits[i])}-split{i}-tokenizer.json"
 		print("Now save the model checkpoint:")
-		with open(file_name, 'w') as json_file:
-			json_file.write(json_output)
+		print(file_name)
+		tree.dump_json(file_name)
+		tokenizer.save(tokenizer_file)
 
 
 	""" Test the Cobweb trained with all training splits """
@@ -180,12 +189,14 @@ if __name__ == "__main__":
 	if have_test_portion:
 		print("\nNow train with the additional test set.")
 		for instance in tqdm(instances_te):
-			tree.ifit(instance)
-		# After training, store the model (json file):
-		json_output = tree.dump_json()
-		file_name = f"./models-saved/cobweb/cobweb-seed{seed}-window{window}-leastfreq{least_frequency}-all-instances.json"
-		with open(file_name, 'w') as json_file:
-			json_file.write(json_output)
+			tree.ifit(tokenizer.encode_instance(instance))
+		# After training, store the model and tokenizer:
+		file_name = f"models-saved/cobweb/cobweb-seed{seed}-window{window}-leastfreq{least_frequency}-instances{len(instances_splits[i])}-split{i}.json"
+		tokenizer_file = f"./models-saved/cobweb/cobweb-seed{seed}-window{window}-leastfreq{least_frequency}-instances{len(instances_splits[i])}-split{i}-tokenizer.json"
+		print("Now save the model checkpoint:")
+		print(file_name)
+		tree.dump_json(file_name)
+		tokenizer.save(tokenizer_file)
 
 	print("\nTraining process is done!")
 

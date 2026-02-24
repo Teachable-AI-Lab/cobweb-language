@@ -5,6 +5,7 @@ from random import random
 import datetime
 from utility import question2instance, lemmatized_options
 from cobweb.cobweb import CobwebTree
+from vocab_tokenizer import VocabTokenizer
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--level', type=str, default="both", choices=["leaf", "basic", "both"], help='prediction levels')
@@ -24,6 +25,7 @@ keep_stop_word = True
 stop_word_as_anchor = False
 summary_date = datetime.datetime.now().strftime("%m%d%Y")
 load_model_file = f"./models-saved/cobweb/cobweb-seed{seed}-window{window}-leastfreq{least_freq}-instances{n_instances}-split{split}.json"
+tokenizer_file  = load_model_file.replace('.json', '-tokenizer.json')
 output_file = f"./test-summary/cobweb/test-summary-single_{pred_level}-split{tested_split}-{summary_date}.csv"
 
 
@@ -33,6 +35,8 @@ model_file = load_model_file
 with open(model_file, 'r') as file:
 	model_data = file.read()
 tree.load_json(model_data)
+# Load tokenizer:
+tokenizer = VocabTokenizer.load(tokenizer_file)
 
 """ test the external question set """
 
@@ -54,6 +58,12 @@ for i, row in df_questions.iterrows():
 # print("\nPreview on the question instances and options.")
 # print(question_instances[:5])
 # print(answer_options[:5])
+
+# Encode question instances with integer keys (required by CobwebTree)
+print("\nEncoding question instances...")
+encoded_question_instances = [
+	tokenizer.encode_instance(qi, add_if_missing=False) for qi in question_instances
+]
 
 def predict_option(probs_pred):
 	available_options = [(index, option) for index, option in answer_options[i].items() if option in probs_pred['anchor'].keys()]
@@ -79,23 +89,23 @@ if test_leaf:
 	predictions_leaf = []
 	n_correct_leaf = 0
 	for i in tqdm(range(len(question_instances))):
-		node_leaf = tree.categorize(question_instances[i])
-		option_pred = predict_option(node_leaf.predict_probs())
+		node_leaf = tree.categorize(encoded_question_instances[i])
+		option_pred = predict_option(tokenizer.decode_probs(node_leaf.predict_probs()))
 		predictions_leaf.append(option_pred)
 		if option_pred == answers[i]:
 			n_correct_leaf += 1
-	print(f"\nThe accuracy on the challenge data (Prediction level: leaf): {n_correct / len(answers)} ({n_correct}/{len(answers)})")
+	print(f"\nThe accuracy on the challenge data (Prediction level: leaf): {n_correct_leaf / len(answers)} ({n_correct_leaf}/{len(answers)})")
 
 if test_basic:
 	predictions_basic = []
 	n_correct_basic = 0
 	for i in tqdm(range(len(question_instances))):
-		node_leaf = tree.categorize(question_instances[i])
-		option_pred = predict_option(node_leaf.get_basic_level().predict_probs())
+		node_leaf = tree.categorize(encoded_question_instances[i])
+		option_pred = predict_option(tokenizer.decode_probs(node_leaf.get_basic_level().predict_probs()))
 		predictions_basic.append(option_pred)
 		if option_pred == answers[i]:
 			n_correct_basic += 1
-	print(f"\nThe accuracy on the challenge data (Prediction level: basic): {n_correct / len(answers)} ({n_correct}/{len(answers)})")
+	print(f"\nThe accuracy on the challenge data (Prediction level: basic): {n_correct_basic / len(answers)} ({n_correct_basic}/{len(answers)})")
 
 # Write the summary back to the summary data.
 df_summary = pd.read_csv("./data-te/testing_data.csv")

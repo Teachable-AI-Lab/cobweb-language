@@ -4,7 +4,8 @@ import argparse
 from random import random
 import datetime
 from utility import question2instance, lemmatized_options
-from cobweb.cobweb import CobwebTree
+from cobweb.cobweb_discrete import CobwebDiscreteTree
+from vocab_tokenizer import VocabTokenizer
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--nodes', type=int, default=1000, help='the number of expanded nodes')
@@ -20,21 +21,24 @@ least_freq = 3
 nodes_pred = args.nodes  # number of nodes used in multiple prediction
 tested_split = args.split
 n_instances = args.instances
-used_cores = 120  # nbr of cores used in parallel prediction
+used_cores = 8  # nbr of cores used in parallel prediction
 keep_stop_word = True
 stop_word_as_anchor = False
 summary_date = datetime.datetime.now().strftime("%m%d%Y")
 default_answer = "c"
 # load_model_file = f"./models-saved/cobweb/cobweb-seed123-window10-leastfreq3-instances416667-split{tested_split}.json"
 load_model_file = f"./models-saved/cobweb/cobweb-seed{seed}-window{window}-leastfreq{least_freq}-instances{n_instances}-split{tested_split}.json"
+tokenizer_file  = load_model_file.replace('.json', '-tokenizer.json')
 output_file = f"./test-summary/cobweb/test-summary-node{nodes_pred}-split{tested_split}-{summary_date}-parallel.csv"
 
 # Initialize tree:
-tree = CobwebTree(0.000001, False, 0, True, False)
+tree = CobwebDiscreteTree(0.000001, False)
 # Load existing model:
-with open(load_model_file, 'r') as file:
-    model_data = file.read()
-tree.load_json(model_data)
+# with open(load_model_file, 'r') as file:
+#     model_data = file.read()
+tree.load_json(load_model_file)
+# Load tokenizer:
+tokenizer = VocabTokenizer.load(tokenizer_file)
 
 
 """ test the external question set """
@@ -56,6 +60,12 @@ for i, row in df_questions.iterrows():
 # print(question_instances[:5])
 # print(answer_options[:5])
 
+# Encode question instances with integer keys (required by CobwebDiscreteTree)
+print("\nEncoding question instances...")
+encoded_question_instances = [
+    tokenizer.encode_instance(qi, add_if_missing=False) for qi in question_instances
+]
+
 # Generate answers and test the questions
 df_answers = pd.read_csv('./data-te/test_answer.csv')
 answers = df_answers['answer'].tolist()
@@ -66,10 +76,11 @@ actual_predictions_2 = []
 actual_predictions_prob_2 = []
 n_correct = 0
 print(f"\nCobweb: {nodes_pred} expanded nodes, testing on checkpoint {tested_split}, {used_cores} used cores.")
-probs_pred_all = tree.predict_probs_parallel(question_instances, nodes_pred, False, False, used_cores)
+probs_pred_all = tree.predict_parallel(encoded_question_instances, nodes_pred, False, used_cores)
 for i in tqdm(range(len(question_instances))):
     # probs_pred = tree.predict_probs(question_instances[i], nodes_pred, False, False)
-    probs_pred = probs_pred_all[i]
+    # probs_pred_all = tree.predict(encoded_question_instances[i], nodes_pred, False)
+    probs_pred = tokenizer.decode_probs(probs_pred_all[i])
     available_options = [(index, option) for index, option in answer_options[i].items() if option in probs_pred['anchor'].keys()]
     if len(available_options) > 1:
         option_pred = sorted([(probs_pred['anchor'][option], random(), index, option) for index, option in available_options], reverse=True)[0][2]
